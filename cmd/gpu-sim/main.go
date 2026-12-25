@@ -126,7 +126,12 @@ func topologyCmd(ctx context.Context, args []string) error {
 		}
 		fmt.Printf("applied %d nodes\n", res.Nodes)
 		fmt.Printf("applied %d ResourceSlices covering %d devices\n", res.Slices, res.Devices)
-		fmt.Printf("applied scheduler topology %q\n", res.Name)
+		for _, name := range res.Schedulers {
+			fmt.Printf("applied topology %q for %s\n", res.Name, name)
+		}
+		for _, name := range res.Skipped {
+			fmt.Printf("skipped %s: not installed (apply again after installing it)\n", name)
+		}
 		if len(res.Removed) > 0 {
 			fmt.Printf("removed %d objects no longer in the topology:\n", len(res.Removed))
 			for _, name := range res.Removed {

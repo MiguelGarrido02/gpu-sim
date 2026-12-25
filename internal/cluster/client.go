@@ -224,7 +224,8 @@ func (c *Client) Prune(ctx context.Context, keepNodes, keepSlices map[string]boo
 	return removed, nil
 }
 
-// ApplyKAITopology creates or updates the scheduler's topology object.
+// ApplyKAITopology creates or updates KAI's topology object. It needs KAI's CRDs, which
+// ApplyTopology checks for before calling it.
 func (c *Client) ApplyKAITopology(ctx context.Context, topo *generate.KAITopology) error {
 	raw, err := runtime.DefaultUnstructuredConverter.ToUnstructured(topo)
 	if err != nil {
@@ -242,9 +243,7 @@ func (c *Client) ApplyKAITopology(ctx context.Context, topo *generate.KAITopolog
 		return nil
 	}
 	if err != nil {
-		// The CRD is absent unless KAI is installed. Nodes and ResourceSlices are
-		// useful without it, so report the reason rather than failing the whole run.
-		return fmt.Errorf("reading Topology %s (is KAI Scheduler installed?): %w", topo.Metadata.Name, err)
+		return fmt.Errorf("reading Topology %s: %w", topo.Metadata.Name, err)
 	}
 
 	obj.SetResourceVersion(existing.GetResourceVersion())
