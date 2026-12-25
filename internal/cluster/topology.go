@@ -3,9 +3,9 @@ package cluster
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -22,6 +22,15 @@ type TopologyResult struct {
 	Slices  int
 	Devices int
 	Removed []string
+	// Schedulers lists the schedulers whose own topology objects were written, and Skipped
+	// the ones that are not installed in this cluster.
+	Schedulers []string
+	Skipped    []string
+}
+
+// HasScheduler reports whether the topology was written for the named scheduler.
+func (r *TopologyResult) HasScheduler(name string) bool {
+	return slices.Contains(r.Schedulers, name)
 }
 
 // ApplyTopology loads a topology file and makes the cluster match it.
@@ -58,9 +67,9 @@ func (c *Client) ApplyTopology(ctx context.Context, path string) (*TopologyResul
 
 	// Slices come second: a slice names its node, and publishing one for a node that does
 	// not exist yet leaves the scheduler briefly seeing GPUs nowhere.
-	slices := generate.ResourceSlices(resolved)
+	resourceSlices := generate.ResourceSlices(resolved)
 	devices := 0
-	for _, slice := range slices {
+	for _, slice := range resourceSlices {
 		if err := c.ApplyResourceSlice(ctx, slice); err != nil {
 			return nil, err
 		}
@@ -75,12 +84,22 @@ func (c *Client) ApplyTopology(ctx context.Context, path string) (*TopologyResul
 		}
 	}
 
-	kaiTopology := generate.KAITopologyFor(resolved)
-	if err := c.ApplyKAITopology(ctx, kaiTopology); err != nil {
-		return nil, fmt.Errorf("applying scheduler topology: %w", err)
-	}
-	if err := c.applyHyperNodes(ctx, resolved); err != nil {
-		return nil, fmt.Errorf("applying Volcano topology: %w", err)
+	// Every scheduler is optional. The nodes and ResourceSlices are useful on their own, and
+	// the cluster is normally built before any scheduler is installed on it.
+	var applied, skipped []string
+	for _, st := range schedulerTopologies {
+		installed, err := c.serves(st.resource)
+		if err != nil {
+			return nil, err
+		}
+		if !installed {
+			skipped = append(skipped, st.scheduler)
+			continue
+		}
+		if err := c.applySchedulerTopology(ctx, st.resource, resolved); err != nil {
+			return nil, fmt.Errorf("applying %s topology: %w", st.scheduler, err)
+		}
+		applied = append(applied, st.scheduler)
 	}
 
 	// Pruning last, so a failure above leaves the previous cluster intact rather than a
@@ -89,8 +108,8 @@ func (c *Client) ApplyTopology(ctx context.Context, path string) (*TopologyResul
 	for _, node := range nodes {
 		keepNodes[node.Name] = true
 	}
-	keepSlices := make(map[string]bool, len(slices))
-	for _, slice := range slices {
+	keepSlices := make(map[string]bool, len(resourceSlices))
+	for _, slice := range resourceSlices {
 		keepSlices[slice.Name] = true
 	}
 	removed, err := c.Prune(ctx, keepNodes, keepSlices)
@@ -101,10 +120,26 @@ func (c *Client) ApplyTopology(ctx context.Context, path string) (*TopologyResul
 	return &TopologyResult{
 		Name:    resolved.Name,
 		Nodes:   len(nodes),
-		Slices:  len(slices),
+		Slices:  len(resourceSlices),
 		Devices: devices,
 		Removed: removed,
+
+		Schedulers: applied,
+		Skipped:    skipped,
 	}, nil
+}
+
+func (c *Client) applySchedulerTopology(
+	ctx context.Context, resource schema.GroupVersionResource, resolved *topology.Resolved,
+) error {
+	switch resource {
+	case kaiTopologyGVR:
+		return c.ApplyKAITopology(ctx, generate.KAITopologyFor(resolved))
+	case hyperNodeGVR:
+		return c.applyHyperNodes(ctx, resolved)
+	default:
+		return fmt.Errorf("no topology generator for %s", resource.GroupResource())
+	}
 }
 
 func resolvedHasMIG(resolved *topology.Resolved) bool {
@@ -123,10 +158,7 @@ var hyperNodeGVR = schema.GroupVersionResource{
 }
 
 // applyHyperNodes writes Volcano's topology tree, and removes the ones a previous topology
-// left behind.
-//
-// Skipped silently when the CRD is absent, since Volcano is optional: a cluster running only
-// KAI should not fail to build because a scheduler it does not have is not installed.
+// left behind. The caller has already checked that Volcano is installed.
 func (c *Client) applyHyperNodes(ctx context.Context, resolved *topology.Resolved) error {
 	nodes := generate.VolcanoHyperNodes(resolved)
 	hyperNodes := c.dynamic.Resource(hyperNodeGVR)
@@ -149,9 +181,6 @@ func (c *Client) applyHyperNodes(ctx context.Context, resolved *topology.Resolve
 			continue
 		}
 		if err != nil {
-			if meta.IsNoMatchError(err) || apierrors.IsNotFound(err) {
-				return nil // Volcano is not installed
-			}
 			return fmt.Errorf("reading HyperNode %s: %w", hn.Metadata.Name, err)
 		}
 		obj.SetResourceVersion(existing.GetResourceVersion())
@@ -162,9 +191,6 @@ func (c *Client) applyHyperNodes(ctx context.Context, resolved *topology.Resolve
 
 	existing, err := hyperNodes.List(ctx, metav1.ListOptions{LabelSelector: generate.ManagedSelector})
 	if err != nil {
-		if meta.IsNoMatchError(err) {
-			return nil
-		}
 		return fmt.Errorf("listing managed HyperNodes: %w", err)
 	}
 	for _, hn := range existing.Items {

@@ -118,6 +118,14 @@ func (r *Runner) Run(ctx context.Context, s *scenario.Scenario) *Result {
 	result.Cluster.Nodes = topo.Nodes
 	result.Cluster.Devices = topo.Devices
 
+	// Without this the workloads would sit Pending until every assertion timed out, waiting
+	// for a scheduler that does not exist.
+	if target := s.Spec.Cluster.Scheduler; target != scenario.SchedulerDefault && !topo.HasScheduler(string(target)) {
+		result.Error = fmt.Sprintf("scenario targets scheduler %q, which is not installed in this cluster", target)
+		result.Duration = time.Since(start)
+		return result
+	}
+
 	// The topology name is only known after applying it, and placement annotations
 	// reference it, so workloads are re-translated now that it is available.
 	for i, w := range s.Spec.Workloads {
