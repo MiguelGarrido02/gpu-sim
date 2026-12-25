@@ -1,6 +1,6 @@
 SHELL := /bin/bash
-CLUSTER_NAME := gpu-sim
-KIND_CONFIG := hack/kind-cluster.yaml
+CLUSTER_NAME ?= gpu-sim
+export CLUSTER_NAME
 TOPOLOGY ?= topologies/two-racks-h100.yaml
 
 .PHONY: help
@@ -19,6 +19,10 @@ cluster-down: ## Delete the local kind cluster
 .PHONY: install-kai
 install-kai: ## Install KAI Scheduler on the running cluster
 	hack/install-kai.sh
+
+.PHONY: install-volcano
+install-volcano: ## Install Volcano on the running cluster
+	hack/install-volcano.sh
 
 .PHONY: scenarios
 scenarios: ## Run the scenario suite against the running cluster

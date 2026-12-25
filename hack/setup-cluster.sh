@@ -31,7 +31,7 @@ if kind get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}"; then
   log "kind cluster '${CLUSTER_NAME}' already exists, reusing it"
 else
   log "Creating kind cluster '${CLUSTER_NAME}'"
-  kind create cluster --config "${REPO_ROOT}/hack/kind-cluster.yaml"
+  kind create cluster --name "${CLUSTER_NAME}" --config "${REPO_ROOT}/hack/kind-cluster.yaml"
 fi
 
 kubectl config use-context "kind-${CLUSTER_NAME}" >/dev/null
@@ -40,7 +40,9 @@ kubectl config use-context "kind-${CLUSTER_NAME}" >/dev/null
 
 log "Installing KWOK ${KWOK_VERSION}"
 kubectl apply -f "https://github.com/kubernetes-sigs/kwok/releases/download/${KWOK_VERSION}/kwok.yaml"
-kubectl wait --for=condition=Ready pod -l app=kwok-controller -n kube-system --timeout=180s
+# Waiting on the Deployment rather than on its pods: right after the apply the pod may not
+# exist yet, and `kubectl wait` fails at once when its selector matches nothing.
+kubectl rollout status deployment/kwok-controller -n kube-system --timeout=180s
 
 # stage-fast collapses KWOK's node and pod lifecycle transitions into a single step, so
 # simulated pods reach Running immediately instead of walking through timed stages.

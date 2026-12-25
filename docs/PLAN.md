@@ -208,7 +208,7 @@ Hardware: MacBook Air M5, 20 GB RAM, macOS, ARM64 (Apple Silicon).
 | Simulated GPUs | **fake-gpu-operator** (Helm chart) | Installed on top of kind + KWOK. |
 | Scheduler under test | **KAI Scheduler** / **Kueue** | Installed as additional Helm charts. |
 | Main language | **Go** | The ecosystem (KWOK, fake-gpu-operator, KAI) is Go; new components touching the Kubernetes API must be Go for native integration. |
-| CLI tooling | kubectl, helm, jq, yq | Standard Kubernetes tooling. |
+| CLI tooling | kubectl, helm | Standard Kubernetes tooling. |
 
 ### Constraints of the development machine
 
@@ -226,7 +226,7 @@ Hardware: MacBook Air M5, 20 GB RAM, macOS, ARM64 (Apple Silicon).
 **Goal:** working environment, and an understanding of the existing code.
 
 1. **Install local tooling.** OrbStack (or Colima) for macOS ARM64;
-   `brew install kind kubectl helm jq yq go`. Verify with
+   `brew install kind kubectl helm go`. Verify with
    `kind create cluster --name test && kubectl get nodes && kind delete cluster --name test`.
 2. **Bring up a kind cluster with KWOK + fake-gpu-operator.** One control plane; install
    KWOK; install fake-gpu-operator with the H100 profile and 8 GPUs per node; create 2–4
