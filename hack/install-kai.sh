@@ -12,6 +12,18 @@ KAI_NAMESPACE="${KAI_NAMESPACE:-kai-scheduler}"
 
 log() { printf '\n\033[1;34m==>\033[0m %s\n' "$*"; }
 
+# retry runs a command every two seconds until it succeeds, for up to three minutes. The
+# last attempt runs with its output visible, so a real failure says why.
+retry() {
+  for _ in $(seq 1 90); do
+    if "$@" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 2
+  done
+  "$@"
+}
+
 log "Installing KAI Scheduler ${KAI_VERSION}"
 helm upgrade --install kai-scheduler "${KAI_CHART}" \
   --version "${KAI_VERSION}" \
@@ -21,12 +33,7 @@ helm upgrade --install kai-scheduler "${KAI_CHART}" \
 log "Waiting for the default queue hierarchy"
 # The operator creates default-parent-queue/default-queue on a fresh install; workloads
 # must reference a queue to be schedulable at all.
-for _ in $(seq 1 60); do
-  if kubectl get queue default-queue >/dev/null 2>&1; then
-    break
-  fi
-  sleep 2
-done
+retry kubectl get queue default-queue
 
 # Both default queues ship with a GPU quota of zero. Preemptible workloads (a Job, by
 # default) may exceed their quota, so they schedule anyway; non-preemptible ones (a
@@ -40,11 +47,17 @@ done
 # Both are set to a GPU count comfortably above any simulated cluster. Quota is a
 # scheduling policy rather than a property of the hardware, so it stays here rather than
 # in the topology; Phase 3 makes it a per-scenario choice.
+#
+# Retried because the queue objects appear before the webhook that validates them answers:
+# Helm only waits for the operator, which then deploys the rest of KAI on its own.
 log "Removing the default GPU quota so simulated workloads are not refused"
 for queue in default-parent-queue default-queue; do
-  kubectl patch queue "${queue}" --type=merge \
-    -p '{"spec":{"resources":{"gpu":{"quota":1024,"limit":-1,"overQuotaWeight":1}}}}' >/dev/null
+  retry kubectl patch queue "${queue}" --type=merge \
+    -p '{"spec":{"resources":{"gpu":{"quota":1024,"limit":-1,"overQuotaWeight":1}}}}'
 done
+
+log "Waiting for KAI's components"
+kubectl wait --for=condition=Available deployment --all -n "${KAI_NAMESPACE}" --timeout=300s
 
 log "KAI Scheduler is ready"
 kubectl get pods -n "${KAI_NAMESPACE}"

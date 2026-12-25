@@ -15,13 +15,18 @@ hardware that costs €30,000–€300,000 per node.
 
 ## Running the simulated cluster
 
-Requires Docker (or OrbStack/Colima), `kind`, `kubectl`, `helm`, `jq` and `yq`.
+Requires Docker (or OrbStack/Colima), Go 1.27 or newer, `kind`, `kubectl` and `helm`.
 
 ```bash
-hack/setup-cluster.sh   # kind + KWOK + fake-gpu-operator + the topology below
-hack/install-kai.sh     # KAI Scheduler
-make scenarios          # run the scenario suite
+hack/setup-cluster.sh     # kind + KWOK + fake-gpu-operator + the topology below
+hack/install-kai.sh       # KAI Scheduler
+hack/install-volcano.sh   # Volcano, which one of the scenarios targets
+make scenarios            # run the scenario suite
 ```
+
+The first step reports KAI and Volcano as skipped, because neither is installed yet. Each
+scenario applies its own topology, so the suite fills that in; to use the cluster by hand,
+run `make topology` once the schedulers are there.
 
 The cluster is described by one file. This one is two racks of two DGX H100 nodes — 32
 GPUs across four NVLink domains and two fault domains:
